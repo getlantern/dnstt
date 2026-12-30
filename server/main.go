@@ -1052,6 +1052,7 @@ func main() {
 	var pubkeyFilename string
 	var udpAddr string
 	var otelEndpoint string
+	var manageIPTables bool
 
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), `Usage:
@@ -1071,6 +1072,7 @@ Example:
 	flag.StringVar(&privkeyFilename, "privkey-file", "", "read server private key from file (with -gen-key, write to file)")
 	flag.StringVar(&pubkeyFilename, "pubkey-file", "", "with -gen-key, write server public key to file")
 	flag.StringVar(&udpAddr, "udp", "", "UDP address to listen on (required)")
+	flag.BoolVar(&manageIPTables, "iptables", true, "when -udp is not port 53, install iptables rules that accept it and redirect UDP port 53 to it")
 	flag.StringVar(&otelEndpoint, "otel-endpoint", "", "OTLP HTTP endpoint for traces and metrics; headers such as API keys come from OTEL_EXPORTER_OTLP_HEADERS")
 	flag.Parse()
 
@@ -1138,7 +1140,7 @@ Example:
 		}
 
 		_, udpPort, _ := net.SplitHostPort(udpAddr)
-		if udpPort != "53" {
+		if udpPort != "53" && manageIPTables {
 			if err := setupIPTables(udpPort); err != nil {
 				fmt.Fprintf(os.Stderr, "cannot set up iptables: %v\n", err)
 				os.Exit(1)
