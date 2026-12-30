@@ -287,17 +287,18 @@ func handleStream(ctx context.Context, stream *smux.Stream, conv uint32) error {
 		}
 	}
 
-	dialer := net.Dialer{
-		Timeout: upstreamDialTimeout,
-	}
 	serverRequests.Add(ctx, 1)
-	targetConn, err := dialer.Dial("tcp", targetAddr)
+	targetConn, err := upstreamDialer.Dial("tcp", targetAddr)
 	if err != nil {
+		status, errType := http.StatusBadGateway, fmt.Sprintf("%T", err)
+		if errors.Is(err, errForbiddenDestination) {
+			status, errType = http.StatusForbidden, "forbidden_destination"
+		}
 		if req.Method == "CONNECT" {
-			fmt.Fprintf(stream, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+			fmt.Fprintf(stream, "HTTP/1.1 %d %s\r\n\r\n", status, http.StatusText(status))
 		} else {
 			resp := &http.Response{
-				StatusCode: http.StatusBadGateway,
+				StatusCode: status,
 				Proto:      "HTTP/1.1",
 				ProtoMajor: 1,
 				ProtoMinor: 1,
@@ -305,8 +306,8 @@ func handleStream(ctx context.Context, stream *smux.Stream, conv uint32) error {
 			}
 			resp.Write(stream)
 		}
-		serverRequestErrors.Add(ctx, 1, metric.WithAttributes(semconv.ErrorTypeKey.String(fmt.Sprintf("%T", err))))
-		return fmt.Errorf("stream %08x:%d connect target %s: %v", conv, stream.ID(), targetAddr, err)
+		serverRequestErrors.Add(ctx, 1, metric.WithAttributes(semconv.ErrorTypeKey.String(errType)))
+		return fmt.Errorf("stream %08x:%d connect target %s: %w", conv, stream.ID(), targetAddr, err)
 	}
 	defer targetConn.Close()
 	// Enable TCP keepalives so the OS can detect and close connections to
