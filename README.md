@@ -64,6 +64,7 @@ dnstt-server -udp :5300 -privkey-file server.key t.example.com
 The tunnel server needs to be able to receive packets on an external
 port 53. If it is not configured to listen on port 53 directly using 
 `-udp :53`, it will by default set up iptables rules to port-forward
-port 53 to it, which needs `CAP_NET_ADMIN`. With `-iptables=false` it
-leaves that to the host, which must accept the listening port and
-redirect port 53 to it.
+port 53 to it for both IPv4 (`iptables`) and IPv6 (`ip6tables`), which
+needs `CAP_NET_ADMIN`. With `-iptables=false` it leaves that to the host,
+which must accept the listening port and redirect port 53 to it for both
+protocols.

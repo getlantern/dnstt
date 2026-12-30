@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -53,21 +55,34 @@ var upstreamDialer = net.Dialer{
 // checkDestination is a net.Dialer Control function that refuses every
 // destination except public unicast addresses on allowedPorts.
 func checkDestination(_, address string, _ syscall.RawConn) error {
-	addrPort, err := netip.ParseAddrPort(address)
+	host, portStr, err := net.SplitHostPort(address)
 	if err != nil {
 		return fmt.Errorf("%w: %s: %v", errForbiddenDestination, address, err)
 	}
-	if !allowedPorts[addrPort.Port()] {
-		return fmt.Errorf("%w: port %d", errForbiddenDestination, addrPort.Port())
+	// The dialer passes an IPv4-mapped address with a zone as an IPv4
+	// address that keeps the zone ("1.1.1.1%1"), which netip rejects.
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		host = host[:i]
 	}
-	if !isPublicAddr(addrPort.Addr()) {
-		return fmt.Errorf("%w: address %s", errForbiddenDestination, addrPort.Addr())
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", errForbiddenDestination, address, err)
+	}
+	port, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", errForbiddenDestination, address, err)
+	}
+	if !allowedPorts[uint16(port)] {
+		return fmt.Errorf("%w: port %d", errForbiddenDestination, port)
+	}
+	if !isPublicAddr(addr) {
+		return fmt.Errorf("%w: address %s", errForbiddenDestination, addr)
 	}
 	return nil
 }
 
 func isPublicAddr(addr netip.Addr) bool {
-	addr = addr.Unmap().WithZone("")
+	addr = addr.Unmap()
 	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
 		return false
 	}

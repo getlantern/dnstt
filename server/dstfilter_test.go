@@ -26,6 +26,8 @@ func TestCheckDestination(t *testing.T) {
 		"[2a00:1450:4001::200e]:80",
 		"[::ffff:1.1.1.1]:443",
 		"[2606:4700:4700::1111%eth0]:443",
+		// What the dialer passes for [::ffff:1.1.1.1%1]:443.
+		"1.1.1.1%1:443",
 	}
 	// Each of these is caught only by the named rule; Go's classifiers let
 	// them through.
@@ -80,6 +82,8 @@ func TestCheckDestination(t *testing.T) {
 		"[fd7a:115c:a1e0::d0]:443",
 		"[::ffff:10.6.4.15]:443",
 		"[::ffff:169.254.169.254]:80",
+		"127.0.0.1%1:443",
+		"1.1.1.1:65536",
 		"not-an-address",
 	}
 	for _, a := range allowed {
@@ -93,8 +97,10 @@ func TestCheckDestination(t *testing.T) {
 // TestUpstreamDialerChecksResolvedAddress verifies that the check runs on the
 // address a hostname resolves to, not on the name the client sent.
 func TestUpstreamDialerChecksResolvedAddress(t *testing.T) {
-	_, err := upstreamDialer.Dial("tcp", "localhost:443")
-	require.ErrorIs(t, err, errForbiddenDestination)
+	for _, target := range []string{"localhost:443", "[::ffff:127.0.0.1%1]:443"} {
+		_, err := upstreamDialer.Dial("tcp", target)
+		require.ErrorIs(t, err, errForbiddenDestination, target)
+	}
 }
 
 func TestHandleStreamRefusesInternalTarget(t *testing.T) {
