@@ -156,20 +156,6 @@ func initServerTelemetry() {
 	}
 }
 
-// otlpHeaders is a repeatable -otel-header flag that accumulates key=value OTLP headers.
-type otlpHeaders map[string]string
-
-func (h otlpHeaders) String() string { return fmt.Sprintf("%v", map[string]string(h)) }
-
-func (h otlpHeaders) Set(s string) error {
-	k, v, ok := strings.Cut(s, "=")
-	if !ok {
-		return fmt.Errorf("invalid header %q: must be key=value", s)
-	}
-	h[k] = v
-	return nil
-}
-
 // base32Encoding is a base32 encoding without padding.
 var base32Encoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
@@ -1066,7 +1052,6 @@ func main() {
 	var pubkeyFilename string
 	var udpAddr string
 	var otelEndpoint string
-	otelHeaders := otlpHeaders{}
 
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), `Usage:
@@ -1086,8 +1071,7 @@ Example:
 	flag.StringVar(&privkeyFilename, "privkey-file", "", "read server private key from file (with -gen-key, write to file)")
 	flag.StringVar(&pubkeyFilename, "pubkey-file", "", "with -gen-key, write server public key to file")
 	flag.StringVar(&udpAddr, "udp", "", "UDP address to listen on (required)")
-	flag.StringVar(&otelEndpoint, "otel-endpoint", "", "OTLP HTTP endpoint for traces and metrics")
-	flag.Var(otelHeaders, "otel-header", "OTLP header in key=value format; may be repeated")
+	flag.StringVar(&otelEndpoint, "otel-endpoint", "", "OTLP HTTP endpoint for traces and metrics; headers such as API keys come from OTEL_EXPORTER_OTLP_HEADERS")
 	flag.Parse()
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
@@ -1105,7 +1089,7 @@ Example:
 			fmt.Fprintf(os.Stderr, "invalid -otel-endpoint %q: must be a full URL starting with http:// or https://\n", otelEndpoint)
 			os.Exit(1)
 		}
-		otelShutdown, err := initOTel(context.Background(), otelEndpoint, otelHeaders)
+		otelShutdown, err := initOTel(context.Background(), otelEndpoint)
 		if err != nil {
 			slog.Error("failed to initialize OpenTelemetry", slog.Any("err", err))
 			os.Exit(1)
