@@ -156,20 +156,6 @@ func initServerTelemetry() {
 	}
 }
 
-// otlpHeaders is a repeatable -otel-header flag that accumulates key=value OTLP headers.
-type otlpHeaders map[string]string
-
-func (h otlpHeaders) String() string { return fmt.Sprintf("%v", map[string]string(h)) }
-
-func (h otlpHeaders) Set(s string) error {
-	k, v, ok := strings.Cut(s, "=")
-	if !ok {
-		return fmt.Errorf("invalid header %q: must be key=value", s)
-	}
-	h[k] = v
-	return nil
-}
-
 // base32Encoding is a base32 encoding without padding.
 var base32Encoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
@@ -287,17 +273,18 @@ func handleStream(ctx context.Context, stream *smux.Stream, conv uint32) error {
 		}
 	}
 
-	dialer := net.Dialer{
-		Timeout: upstreamDialTimeout,
-	}
 	serverRequests.Add(ctx, 1)
-	targetConn, err := dialer.Dial("tcp", targetAddr)
+	targetConn, err := upstreamDialer.Dial("tcp", targetAddr)
 	if err != nil {
+		status, errType := http.StatusBadGateway, fmt.Sprintf("%T", err)
+		if errors.Is(err, errForbiddenDestination) {
+			status, errType = http.StatusForbidden, "forbidden_destination"
+		}
 		if req.Method == "CONNECT" {
-			fmt.Fprintf(stream, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+			fmt.Fprintf(stream, "HTTP/1.1 %d %s\r\n\r\n", status, http.StatusText(status))
 		} else {
 			resp := &http.Response{
-				StatusCode: http.StatusBadGateway,
+				StatusCode: status,
 				Proto:      "HTTP/1.1",
 				ProtoMajor: 1,
 				ProtoMinor: 1,
@@ -305,8 +292,8 @@ func handleStream(ctx context.Context, stream *smux.Stream, conv uint32) error {
 			}
 			resp.Write(stream)
 		}
-		serverRequestErrors.Add(ctx, 1, metric.WithAttributes(semconv.ErrorTypeKey.String(fmt.Sprintf("%T", err))))
-		return fmt.Errorf("stream %08x:%d connect target %s: %v", conv, stream.ID(), targetAddr, err)
+		serverRequestErrors.Add(ctx, 1, metric.WithAttributes(semconv.ErrorTypeKey.String(errType)))
+		return fmt.Errorf("stream %08x:%d connect target %s: %w", conv, stream.ID(), targetAddr, err)
 	}
 	defer targetConn.Close()
 	// Enable TCP keepalives so the OS can detect and close connections to
@@ -1065,7 +1052,7 @@ func main() {
 	var pubkeyFilename string
 	var udpAddr string
 	var otelEndpoint string
-	otelHeaders := otlpHeaders{}
+	var manageIPTables bool
 
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), `Usage:
@@ -1085,8 +1072,8 @@ Example:
 	flag.StringVar(&privkeyFilename, "privkey-file", "", "read server private key from file (with -gen-key, write to file)")
 	flag.StringVar(&pubkeyFilename, "pubkey-file", "", "with -gen-key, write server public key to file")
 	flag.StringVar(&udpAddr, "udp", "", "UDP address to listen on (required)")
-	flag.StringVar(&otelEndpoint, "otel-endpoint", "", "OTLP HTTP endpoint for traces and metrics")
-	flag.Var(otelHeaders, "otel-header", "OTLP header in key=value format; may be repeated")
+	flag.BoolVar(&manageIPTables, "iptables", true, "when -udp is not port 53, install iptables rules that accept it and redirect UDP port 53 to it")
+	flag.StringVar(&otelEndpoint, "otel-endpoint", "", "OTLP HTTP endpoint for traces and metrics; headers such as API keys come from OTEL_EXPORTER_OTLP_HEADERS")
 	flag.Parse()
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
@@ -1104,7 +1091,7 @@ Example:
 			fmt.Fprintf(os.Stderr, "invalid -otel-endpoint %q: must be a full URL starting with http:// or https://\n", otelEndpoint)
 			os.Exit(1)
 		}
-		otelShutdown, err := initOTel(context.Background(), otelEndpoint, otelHeaders)
+		otelShutdown, err := initOTel(context.Background(), otelEndpoint)
 		if err != nil {
 			slog.Error("failed to initialize OpenTelemetry", slog.Any("err", err))
 			os.Exit(1)
@@ -1153,7 +1140,7 @@ Example:
 		}
 
 		_, udpPort, _ := net.SplitHostPort(udpAddr)
-		if udpPort != "53" {
+		if udpPort != "53" && manageIPTables {
 			if err := setupIPTables(udpPort); err != nil {
 				fmt.Fprintf(os.Stderr, "cannot set up iptables: %v\n", err)
 				os.Exit(1)

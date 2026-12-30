@@ -15,11 +15,17 @@ import (
 
 // initOTel sets up OTLP HTTP trace and metric exporters, registers them as
 // the global providers, and returns a shutdown function that must be called
-// on process exit to flush pending telemetry.
-func initOTel(ctx context.Context, endpoint string, headers map[string]string) (func(context.Context) error, error) {
+// on process exit to flush pending telemetry. Export headers are read by the
+// exporters from OTEL_EXPORTER_OTLP_HEADERS. The resource leaves out the
+// process command line, which would otherwise be exported with every span.
+func initOTel(ctx context.Context, endpoint string) (func(context.Context) error, error) {
 	res, err := resource.New(ctx,
 		resource.WithAttributes(semconv.ServiceName("dnstt-server")),
-		resource.WithProcess(),
+		resource.WithProcessPID(),
+		resource.WithProcessExecutableName(),
+		resource.WithProcessRuntimeName(),
+		resource.WithProcessRuntimeVersion(),
+		resource.WithProcessRuntimeDescription(),
 		resource.WithOS(),
 	)
 	if err != nil {
@@ -28,7 +34,6 @@ func initOTel(ctx context.Context, endpoint string, headers map[string]string) (
 
 	traceExporter, err := otlptracehttp.New(ctx,
 		otlptracehttp.WithEndpointURL(endpoint),
-		otlptracehttp.WithHeaders(headers),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("creating trace exporter: %w", err)
@@ -42,7 +47,6 @@ func initOTel(ctx context.Context, endpoint string, headers map[string]string) (
 
 	metricExporter, err := otlpmetrichttp.New(ctx,
 		otlpmetrichttp.WithEndpointURL(endpoint),
-		otlpmetrichttp.WithHeaders(headers),
 	)
 	if err != nil {
 		_ = tp.Shutdown(ctx)
